@@ -221,13 +221,22 @@ class BibDB(sqlite3.Connection):
     def update_pub(self, pub, info):
         info["keep"] = pub.keep
 
-        self.execute("DELETE FROM authors WHERE pubid == ?", (pub.id,))
-        self.execute("DELETE FROM nicknames WHERE pubid == ?", (pub.id,))
-        # XXX later maybe:
-        # self.execute ('DELETE FROM notes WHERE pubid == ?', (pub.id, ))
-        # self.execute ('DELETE FROM publists WHERE pubid == ?', (pub.id, ))
-
-        return self._fill_pub(info, pub.id)
+        # Releasing an outermost savepoint would commit the caller's changes.
+        if not self.in_transaction:
+            self.execute("BEGIN")
+        self.execute("SAVEPOINT update_pub")
+        try:
+            self.execute("DELETE FROM authors WHERE pubid == ?", (pub.id,))
+            self.execute("DELETE FROM nicknames WHERE pubid == ?", (pub.id,))
+            return self._fill_pub(info, pub.id)
+        except BaseException:
+            # Duplicate nicknames raise SystemExit through die().
+            if self.in_transaction:
+                self.execute("ROLLBACK TO update_pub")
+            raise
+        finally:
+            if self.in_transaction:
+                self.execute("RELEASE update_pub")
 
     def delete_pub(self, pubid):
         sha1 = self.getfirstval("SELECT sha1 FROM pdfs WHERE pubid == ?", pubid)
